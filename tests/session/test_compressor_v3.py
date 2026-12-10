@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -642,8 +643,12 @@ async def test_train_from_extracted_cases_skips_experience_updates_when_not_allo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("apply_error", [False, True, "links"])
-async def test_v3_extract_uses_patch_merge_without_directory_lock(monkeypatch, apply_error):
+@pytest.mark.parametrize(
+    "apply_error,empty", [(False, False), (True, False), ("links", False), (False, True)]
+)
+async def test_v3_extract_uses_patch_merge_without_directory_lock(
+    monkeypatch, caplog, apply_error, empty
+):
     applied_operations = []
     trained_cases = []
     uri = _case_operation().uris[0]
@@ -658,7 +663,7 @@ async def test_v3_extract_uses_patch_merge_without_directory_lock(monkeypatch, a
         async def run(self):
             return (
                 ResolvedOperations(
-                    upsert_operations=[_case_operation()],
+                    upsert_operations=[] if empty else [_case_operation()],
                     delete_file_contents=[],
                     errors=[],
                     resolved_links=[link] if apply_error == "links" else [],
@@ -672,7 +677,7 @@ async def test_v3_extract_uses_patch_merge_without_directory_lock(monkeypatch, a
             result = MemoryUpdateResult()
             if apply_error:
                 result.add_error(uri, MemoryReadError(uri, TimeoutError("read timeout")))
-            else:
+            elif not empty:
                 result.add_written(uri)
             return SimpleNamespace(operations=request.operations, apply_result=result)
 
@@ -706,10 +711,17 @@ async def test_v3_extract_uses_patch_merge_without_directory_lock(monkeypatch, a
         AsyncMock(return_value=FakeStreamingUpdater()),
     )
 
+    extraction_logger = logging.getLogger("openviking.session.compressor_v3")
+    monkeypatch.setattr(
+        extraction_logger, "handlers", [*extraction_logger.handlers, caplog.handler]
+    )
+    caplog.set_level(logging.INFO, logger=extraction_logger.name)
     extraction = compressor.extract_long_term_memories(
         messages=_messages(),
         ctx=_ctx(),
-        allowed_memory_types={"cases", "profile", "trajectories", "experiences"},
+        allowed_memory_types={"profile"}
+        if empty
+        else {"cases", "profile", "trajectories", "experiences"},
         strict_extract_errors=True,
     )
     if apply_error:
@@ -719,7 +731,23 @@ async def test_v3_extract_uses_patch_merge_without_directory_lock(monkeypatch, a
         return
     contexts = await extraction
 
+    summaries = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == extraction_logger.name
+        and record.levelno == logging.INFO
+        and record.getMessage().startswith("memory extraction plan resolved ")
+    ]
+    assert summaries == [
+        f"memory extraction plan resolved user_scope=True agent_scope={not empty} "
+        f"upserts={0 if empty else 1} deletes=0 directory_merges=0 resolution_errors=0"
+    ]
     assert len(applied_operations) == 1
+    if empty:
+        assert applied_operations[0].upsert_operations == []
+        assert trained_cases == []
+        assert contexts == []
+        return
     assert applied_operations[0].upsert_operations[0].memory_type == "cases"
     assert [case.name for case in trained_cases] == ["重复预订处理"]
     assert contexts[0].uri.endswith("重复预订处理.md")

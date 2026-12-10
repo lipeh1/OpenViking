@@ -811,6 +811,19 @@ class SessionCompressorV3:
             tracer.info("[v3_patch_merge] No memory operations generated")
             return _V3ExtractionResult()
 
+        logger.info(
+            "memory extraction plan resolved user_scope=%s agent_scope=%s "
+            "upserts=%d deletes=%d directory_merges=%d resolution_errors=%d",
+            allowed_memory_types is None
+            or bool(allowed_memory_types - AGENT_EVOLUTION_MEMORY_TYPES),
+            allowed_memory_types is None
+            or bool(allowed_memory_types & AGENT_EVOLUTION_MEMORY_TYPES),
+            len(operations.upsert_operations),
+            len(operations.delete_file_contents),
+            len(operations.directory_merges),
+            len(operations.errors),
+        )
+
         # Attach caller-provided custom scalar tags to event memories so they
         # ride the same first write into the vector index (人填标量).
         _apply_event_search_tags(operations, event_search_tags)
