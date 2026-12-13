@@ -1830,7 +1830,7 @@ async def remember(messages: list[StoreMessage]) -> str:
     return (
         f"Submitted {added} message(s) for memory extraction (session {session_id}, "
         f"task_id={task_id}). Extraction runs in the background and decides which memories "
-        "to create or update."
+        f"to create or update.\narchive_uri={result['archive_uri']}"
     )
 
 

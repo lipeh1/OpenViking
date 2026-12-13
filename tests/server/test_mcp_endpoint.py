@@ -1597,9 +1597,16 @@ async def test_store_batch_messages(service, submitted, archived):
     ctx = RequestContext(DEFAULT_CTX.user, Role.USER, actor_peer_id="peer-a")
     token = _mcp_ctx.set(ctx)
     try:
-        result = await remember(
-            messages=[StoreMessage(role=role, content=content) for role, content in submitted]
+        submission = await mcp_endpoint.mcp.call_tool(
+            "remember",
+            {"messages": [{"role": role, "content": content} for role, content in submitted]},
         )
+        assert isinstance(submission, CallToolResult)
+        assert isinstance(submission.content[0], TextContent)
+        result = submission.content[0].text
+        receipt = re.search(r"^archive_uri=(viking://\S+)$", result, re.MULTILINE)
+        assert receipt is not None
+        archive = await read(uri=f"{receipt.group(1)}/messages.jsonl")
     finally:
         _mcp_ctx.reset(token)
 
@@ -1612,10 +1619,7 @@ async def test_store_batch_messages(service, submitted, archived):
     task = await service.sessions.get_commit_task(task_id, ctx)
     assert task is not None
     assert (task["task_type"], task["resource_id"]) == ("session_commit", session_id)
-    session = await service.sessions.open(session_id, ctx)
-    archive = await service.viking_fs.read_file(
-        f"{session.uri}/history/archive_001/messages.jsonl", ctx=ctx
-    )
+    assert isinstance(archive, str)
     messages = [json.loads(line) for line in archive.splitlines()]
     assert [(message["role"], message["parts"][0]["text"]) for message in messages] == archived
     assert all(message.get("peer_id") is None for message in messages)
